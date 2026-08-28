@@ -1,0 +1,24 @@
+# BigWigsMods/packager configuration.
+# Docs: https://github.com/BigWigsMods/packager/wiki/Preparing-the-Repository
+#
+# What lands in the release zip:
+#   Sanctum/
+#     Sanctum.toc
+#     Sanctum.lua
+#     LICENSE      (MIT requires the notice to travel with the software)
+#     README.md    (self-documenting for anyone who unzips and looks)
+#
+# What is kept in git but stripped from the release zip: see `ignore:` below.
+
+package-as: Sanctum
+
+# Sanctum embeds no external libraries; the no-lib zip variant would be a
+# duplicate of the main zip, so skip its creation.
+enable-nolib-creation: no
+
+ignore:
+  - .git
+  - .github
+  - .gitignore
+  - .gitattributes
+  - sanctum-logo.png

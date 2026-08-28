@@ -1,8 +1,13 @@
 ## Interface: 11509
 ## Title: Sanctum
-## Notes: Modern cross-character viewer for Classic Era. Bags and gold across your account.
-## Version: 0.7.18
-## Author: Eduardo
+## Notes: Modern cross-character viewer for Classic Era. Bags, gold, professions, cooldowns, and gear upgrades across your account.
+## Version: 1.0.0
+## Author: Eduardo Wancelotti
 ## SavedVariables: SanctumDB, SanctumItemsLog
+
+## X-License: MIT
+## X-Category: Bags & Inventory
+## X-Curse-Project-ID: 1672199
+## X-Wago-ID: QKy9baK7
 
 Sanctum.lua

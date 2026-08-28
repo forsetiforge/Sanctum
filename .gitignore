@@ -15,3 +15,7 @@ Desktop.ini
 
 # BigWigsMods/packager output (once we wire GitHub Actions release workflow)
 .release/
+
+# Placeholder logo — CurseForge-only asset, not runtime art. Excluded from git
+# so the operator can swap in the final designed logo without staging conflicts.
+sanctum-logo.png
