@@ -18,6 +18,12 @@ on:
     tags:
       - 'v*'
 
+permissions:
+  # The packager creates a GitHub Release for each tag. Since 2023,
+  # the default GITHUB_TOKEN no longer has contents:write, so POST
+  # to /repos/*/releases returns 403 without this explicit grant.
+  contents: write
+
 jobs:
   release:
     runs-on: ubuntu-latest
