@@ -1,0 +1,35 @@
+# Release workflow — runs on every semver tag push.
+#
+# On `git push --tags` where the tag matches `v*`, this workflow uses
+# BigWigsMods/packager to build the addon zip from `.pkgmeta` + TOC,
+# and uploads it to CurseForge + Wago in one shot.
+#
+# Required repository secrets (Settings -> Secrets and variables -> Actions):
+#   CF_API_KEY       CurseForge API token — legacy.curseforge.com/account/api-tokens
+#   WAGO_API_TOKEN   Wago API token — wago.io account settings -> API Tokens
+#
+# GITHUB_TOKEN is auto-provided by GitHub Actions; used to create a GitHub
+# Release alongside the platform uploads.
+
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0  # packager derives version from git history/tags
+
+      - name: Package addon and upload to CurseForge + Wago
+        uses: BigWigsMods/packager@v2
+        env:
+          CF_API_KEY: ${{ secrets.CF_API_KEY }}
+          WAGO_API_TOKEN: ${{ secrets.WAGO_API_TOKEN }}
+          GITHUB_OAUTH: ${{ secrets.GITHUB_TOKEN }}
