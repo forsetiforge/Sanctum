@@ -1,0 +1,17 @@
+# Build artifacts — packaged zips live on CurseForge/Wago, not in the repo
+*.zip
+
+# OS metadata
+Thumbs.db
+Desktop.ini
+.DS_Store
+
+# Editor / IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# BigWigsMods/packager output (once we wire GitHub Actions release workflow)
+.release/

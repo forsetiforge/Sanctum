@@ -1,0 +1,8 @@
+## Interface: 11509
+## Title: Sanctum
+## Notes: Modern cross-character viewer for Classic Era. Bags and gold across your account.
+## Version: 0.7.18
+## Author: Eduardo
+## SavedVariables: SanctumDB, SanctumItemsLog
+
+Sanctum.lua

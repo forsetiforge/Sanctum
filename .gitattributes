@@ -1,0 +1,24 @@
+# Default: git auto-detects text vs binary; text files are stored with LF
+# in the repo and checked out as LF on every OS. This catches extensionless
+# files (LICENSE, README-alikes) that per-extension rules would miss.
+* text=auto eol=lf
+
+# Explicit text rules — kept for clarity even though `text=auto` handles them.
+*.lua  text eol=lf
+*.toc  text eol=lf
+*.xml  text eol=lf
+*.md   text eol=lf
+*.txt  text eol=lf
+*.yml  text eol=lf
+*.yaml text eol=lf
+
+# Binaries — git must not touch these
+*.zip  binary
+*.png  binary
+*.jpg  binary
+*.jpeg binary
+*.gif  binary
+*.blp  binary
+*.tga  binary
+*.ttf  binary
+*.otf  binary
