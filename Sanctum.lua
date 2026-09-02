@@ -851,6 +851,22 @@ S.WORLD_BUFF_IDS = {
     [23769] = "Sayge's Dark Fortune of Resistance",
 }
 
+-- WV-D-146: CurrentKey defined here (above S.CaptureWorldBuffs) rather
+-- than at line ~1404 with the other Identity+capture helpers. In Lua 5.1,
+-- a `local function` reference is resolved at compile time of the enclosing
+-- chunk -- but the `local` binding it names is only in scope from its own
+-- definition line onward. A call to CurrentKey from a function defined
+-- ABOVE its declaration compiles as a GLOBAL lookup (nil), and the
+-- `if not key then return end` guard fires silently. Same class of bug as
+-- WV-D-119 (Reliquary POI store) and WV-D-131 (Reliquary drop wiring).
+-- Keeping CurrentKey up here means every S.* function in the rest of the
+-- file can call it without the forward-reference trap.
+local function CurrentKey()
+    local realm = GetRealmName() or "Unknown"
+    local name  = UnitName("player") or "Unknown"
+    return realm .. "." .. name
+end
+
 -- v0.7.17 / WV-D-142: capture the current character's active world buffs.
 -- Called by the UNIT_AURA event handler (unit-filtered to "player") and
 -- from PLAYER_LOGIN so a fresh session's initial snapshot is taken. The
@@ -1400,12 +1416,9 @@ end
 -- ---------------------------------------------------------------------------
 -- Identity + capture
 -- ---------------------------------------------------------------------------
-
-local function CurrentKey()
-    local realm = GetRealmName() or "Unknown"
-    local name  = UnitName("player") or "Unknown"
-    return realm .. "." .. name
-end
+-- Note: CurrentKey() is defined earlier in this file (above
+-- S.CaptureWorldBuffs) to avoid the Lua 5.1 forward-reference trap. See
+-- WV-D-146.
 
 local function CaptureBags()
     local bags = {}
@@ -1706,6 +1719,16 @@ local function CaptureCurrent()
         -- v0.4.2: same preservation pattern for mail.
         mail            = existing.mail,
         mailUpdatedAt   = existing.mailUpdatedAt,
+        -- WV-D-146: same preservation pattern for worldBuffs and
+        -- cooldowns. Both are written by ASYNC events (UNIT_AURA for
+        -- worldBuffs via S.CaptureWorldBuffs; TRADE_SKILL_UPDATE for
+        -- cooldowns) and would otherwise be wiped every time
+        -- CaptureCurrent replaces this record (PLAYER_LOGOUT being
+        -- the fatal one -- the wipe happens right before SVs flush,
+        -- so the disk always ended up with worldBuffs = nil despite
+        -- a healthy capture path). Same class as `bank` and `mail`.
+        worldBuffs      = existing.worldBuffs,
+        cooldowns       = existing.cooldowns,
         updatedAt       = time(),
     }
 end
@@ -5376,7 +5399,50 @@ resetBtn:SetText("Reset all data")
 resetBtn:SetScript("OnClick", function()
     StaticPopup_Show("SANCTUM_RESET_CONFIRM")
 end)
-y = y - 30
+y = y - 40
+
+-- WV-D-150: Feedback section. Email address in a small read-only-ish
+-- EditBox so users can click, Ctrl+A, Ctrl+C to copy (WoW addons cannot
+-- launch mail clients or copy to clipboard directly, so a selectable
+-- EditBox is the standard "copy this address" pattern -- WeakAuras,
+-- BigWigs, DBM all use it for URLs). The EditBox reverts to the
+-- canonical address on any edit so the value is never accidentally
+-- lost. Placed at the bottom of Settings because it is reference info.
+--
+-- WV-B-010: wrapped in do-end so the widget locals do NOT count against
+-- the main chunk's 200-local ceiling (same fix as WV-D-148).
+do
+    local feedbackTitle = settingsChild:CreateFontString(nil, "OVERLAY", "GameFontNormal")
+    feedbackTitle:SetPoint("TOPLEFT", settingsChild, "TOPLEFT", 0, y)
+    feedbackTitle:SetText("Feedback")
+    y = y - 20
+
+    local feedbackHint = settingsChild:CreateFontString(nil, "OVERLAY", "GameFontHighlightSmall")
+    feedbackHint:SetPoint("TOPLEFT", settingsChild, "TOPLEFT", 18, y)
+    feedbackHint:SetText("Ideas, bug reports, feature requests -- click the address, Ctrl+A, Ctrl+C to copy:")
+    feedbackHint:SetTextColor(0.75, 0.75, 0.75)
+    y = y - 20
+
+    local FEEDBACK_EMAIL = "dev@forsetiforge.dev"
+    local feedbackBox = CreateFrame("EditBox", nil, settingsChild, "InputBoxTemplate")
+    feedbackBox:SetSize(260, 22)
+    feedbackBox:SetPoint("TOPLEFT", settingsChild, "TOPLEFT", 22, y)
+    feedbackBox:SetAutoFocus(false)
+    feedbackBox:SetFontObject("GameFontHighlight")
+    feedbackBox:SetText(FEEDBACK_EMAIL)
+    feedbackBox:SetCursorPosition(0)
+    feedbackBox:SetScript("OnEditFocusGained", function(self) self:HighlightText() end)
+    feedbackBox:SetScript("OnEscapePressed", function(self) self:ClearFocus() end)
+    feedbackBox:SetScript("OnEnterPressed",  function(self) self:ClearFocus() end)
+    feedbackBox:SetScript("OnTextChanged", function(self)
+        if self:GetText() ~= FEEDBACK_EMAIL then
+            self:SetText(FEEDBACK_EMAIL)
+            self:SetCursorPosition(0)
+            self:HighlightText()
+        end
+    end)
+    y = y - 30
+end
 
 -- Size the scroll child to accommodate everything, update slider range.
 local function SizeSettingsChild()
@@ -5889,6 +5955,99 @@ local function Toggle()
 end
 
 -- ---------------------------------------------------------------------------
+-- Version check (WV-D-148): peer version gossip over the addon-comm channel.
+-- ---------------------------------------------------------------------------
+-- When another player running Sanctum is in our guild or party/raid, we
+-- broadcast our ## Version: to them (silently -- the addon channel is
+-- invisible to non-addon-users, no chat noise). If their version is newer
+-- than ours, we print ONCE per session per version in chat.
+-- Highest-seen version persists in SanctumDB.versionCheck across /reload.
+--
+-- Blizzard limits addon-comm prefix to 16 chars. "SanctumVer" fits.
+--
+-- WV-B-010: whole module wrapped in `do ... end` so its locals are scoped
+-- to that block and do NOT count against the main chunk's 200-local
+-- ceiling. Only the S.* fields we assign here are visible outside.
+--
+-- WV-B-001: every C_ChatInfo / IsInGuild / IsInGroup / IsInRaid call is
+-- guarded. All are present on Classic Era 1.15.x; guard keeps the pattern
+-- uniform with the rest of the addon.
+
+do
+    S.VERSION_PREFIX = "SanctumVer"
+    local ourVersion = (GetAddOnMetadata and GetAddOnMetadata(ADDON_NAME, "Version")) or "0.0.0"
+    S.ourVersion = ourVersion  -- exposed so the notification handler can read it too
+    local sessionNotifiedVersion  -- resets on /reload
+
+    local function ParseVersion(v)
+        if type(v) ~= "string" then return nil end
+        local major, minor, patch, suffix = v:match("^(%d+)%.(%d+)%.(%d+)(.*)$")
+        if not major then return nil end
+        return {
+            major  = tonumber(major),
+            minor  = tonumber(minor),
+            patch  = tonumber(patch),
+            suffix = suffix or "",
+        }
+    end
+
+    local function CompareVersions(a, b)
+        -- Returns 1 if a > b, -1 if a < b, 0 if equal or unparseable.
+        -- Release ("") beats any pre-release suffix ("-fix2", "-rc1", "-beta").
+        local pa, pb = ParseVersion(a), ParseVersion(b)
+        if not pa or not pb then return 0 end
+        if pa.major ~= pb.major then return pa.major > pb.major and 1 or -1 end
+        if pa.minor ~= pb.minor then return pa.minor > pb.minor and 1 or -1 end
+        if pa.patch ~= pb.patch then return pa.patch > pb.patch and 1 or -1 end
+        if pa.suffix == pb.suffix then return 0 end
+        if pa.suffix == "" then return 1 end
+        if pb.suffix == "" then return -1 end
+        return pa.suffix > pb.suffix and 1 or -1
+    end
+
+    function S.BroadcastVersion()
+        if not (C_ChatInfo and C_ChatInfo.SendAddonMessage) then return end
+        if IsInGuild and IsInGuild() then
+            C_ChatInfo.SendAddonMessage(S.VERSION_PREFIX, ourVersion, "GUILD")
+        end
+        if IsInRaid and IsInRaid() then
+            C_ChatInfo.SendAddonMessage(S.VERSION_PREFIX, ourVersion, "RAID")
+        elseif IsInGroup and IsInGroup() then
+            C_ChatInfo.SendAddonMessage(S.VERSION_PREFIX, ourVersion, "PARTY")
+        end
+    end
+
+    function S.HandleVersionMessage(prefix, message, channel, sender)
+        if prefix ~= S.VERSION_PREFIX then return end
+        if not message or message == "" then return end
+        -- Ignore our own broadcast (loopback -- addon channel returns to sender).
+        local shortSender = sender
+        if Ambiguate then shortSender = Ambiguate(sender or "", "short") end
+        if shortSender == (UnitName("player") or "") then return end
+        -- Only care about strictly-newer versions.
+        if CompareVersions(message, ourVersion) <= 0 then return end
+        -- Persist highest-seen across /reload.
+        SanctumDB = SanctumDB or {}
+        SanctumDB.versionCheck = SanctumDB.versionCheck or {}
+        local vc = SanctumDB.versionCheck
+        if CompareVersions(message, vc.highestSeen or "0.0.0") > 0 then
+            vc.highestSeen  = message
+            vc.lastSeenFrom = shortSender
+            vc.lastSeenAt   = time()
+        end
+        -- Print once per session per version (a still-higher version supersedes).
+        if sessionNotifiedVersion and CompareVersions(message, sessionNotifiedVersion) <= 0 then
+            return
+        end
+        sessionNotifiedVersion = message
+        print(string.format(
+            "|cff9cd3ffSanctum:|r a newer version is available: |cffffff78%s|r (you have |cff888888%s|r). Update via CurseForge or Wago.",
+            message, ourVersion
+        ))
+    end
+end
+
+-- ---------------------------------------------------------------------------
 -- Events
 -- ---------------------------------------------------------------------------
 
@@ -5916,7 +6075,10 @@ ev:RegisterEvent("MAIL_CLOSED")          -- v0.4.2: mailbox capture window close
 ev:RegisterEvent("PLAYER_EQUIPMENT_CHANGED") -- v0.4.3: gear equip/unequip
 ev:RegisterEvent("PLAYER_LOGOUT")
 ev:RegisterEvent("UNIT_AURA")            -- v0.7.17 / WV-D-142: world buff detection
-ev:SetScript("OnEvent", function(_, event, arg1)
+ev:RegisterEvent("CHAT_MSG_ADDON")       -- WV-D-148: peer version gossip receive
+ev:RegisterEvent("GROUP_ROSTER_UPDATE")  -- WV-D-148: rebroadcast on party changes
+ev:RegisterEvent("GUILD_ROSTER_UPDATE")  -- WV-D-148: rebroadcast on guild changes
+ev:SetScript("OnEvent", function(_, event, arg1, arg2, arg3, arg4)
     if event == "ADDON_LOADED" and arg1 == ADDON_NAME then
         ApplyDefaults()
         -- v0.7.6 / WV-D-115: re-apply background now that the persisted
@@ -5929,6 +6091,12 @@ ev:SetScript("OnEvent", function(_, event, arg1)
         -- before the window is first opened. Avoids the "all three tab
         -- contents visible simultaneously" flash on first Toggle().
         SelectTab(SanctumDB.ui.activeTab or "bags")
+        -- WV-D-148: register the addon-comm prefix so incoming CHAT_MSG_ADDON
+        -- events for "SanctumVer" reach us. Must be called ONCE, before any
+        -- broadcast. Guarded per WV-B-001.
+        if C_ChatInfo and C_ChatInfo.RegisterAddonMessagePrefix then
+            C_ChatInfo.RegisterAddonMessagePrefix(S.VERSION_PREFIX)
+        end
     elseif event == "PLAYER_LOGIN" then
         CaptureCurrent()
         -- v0.7.1 / WV-D-107: auto-scope faction filter to the current
@@ -5973,6 +6141,15 @@ ev:SetScript("OnEvent", function(_, event, arg1)
             C_Timer.After(3, function() AppendItemsLog(key, true) end)
         else
             AppendItemsLog(key, true)
+        end
+        -- WV-D-148: initial version broadcast, delayed 5s so guild roster
+        -- has time to populate (GUILD_ROSTER_UPDATE fires after login but
+        -- IsInGuild() may not yet report true on some pulls). Belt-and-
+        -- suspenders alongside the GROUP/GUILD_ROSTER_UPDATE handlers.
+        if C_Timer and C_Timer.After then
+            C_Timer.After(5, S.BroadcastVersion)
+        else
+            S.BroadcastVersion()
         end
     elseif event == "PLAYER_ENTERING_WORLD"
         or event == "BAG_UPDATE_DELAYED"
@@ -6089,6 +6266,15 @@ ev:SetScript("OnEvent", function(_, event, arg1)
         -- snapshot of world buffs. Cheap (walks 40 buff slots, filters
         -- against a 15-entry table); safe to run on every fire.
         if S.CaptureWorldBuffs then S.CaptureWorldBuffs() end
+    elseif event == "GROUP_ROSTER_UPDATE" or event == "GUILD_ROSTER_UPDATE" then
+        -- WV-D-148: rebroadcast our version when the guild/party roster
+        -- changes (new person online, joined party). Cheap -- one addon
+        -- message per channel. Non-addon-users see nothing.
+        S.BroadcastVersion()
+    elseif event == "CHAT_MSG_ADDON" then
+        -- WV-D-148: incoming peer version-check message.
+        -- arg1=prefix, arg2=message, arg3=channel, arg4=sender
+        S.HandleVersionMessage(arg1, arg2, arg3, arg4)
     elseif event == "PLAYER_LOGOUT" then
         -- Defensive: on some clients, GetMoney() / C_Container may return
         -- torn-down values during logout, which would clobber the live
@@ -6172,6 +6358,68 @@ SlashCmdList["SANCTUM"] = function(msg)
         }
         print("|cff9cd3ffSanctum:|r injected fake Rallying Cry (2h) on |cffffff78" .. key .. "|r. Open Cooldowns tab to verify. Will be overwritten by next UNIT_AURA fire.")
         if RenderCooldowns then RenderCooldowns() end
+
+    elseif msg == "wbscan" then
+        -- WV-D-142 follow-up: WV-B-008 diagnostic for the world-buff
+        -- capture path. Dumps every buff on "player" with all return
+        -- positions and their types. Purpose: identify (a) which
+        -- position `spellId` actually sits at on Classic Era 1.15.x's
+        -- UnitBuff signature (S.CaptureWorldBuffs assumes position 10;
+        -- if wrong, WORLD_BUFF_IDS never matches anything); (b) verify
+        -- the spellIDs in S.WORLD_BUFF_IDS actually correspond to the
+        -- live buff on the operator's bar. Cross-checked against the
+        -- known-world-buff list at emit time.
+        if not UnitBuff then
+            print("|cff9cd3ffSanctum:|r wbscan: UnitBuff unavailable")
+            return
+        end
+        print("|cff9cd3ffSanctum:|r wbscan: dumping all buffs on player. World-buff hits flagged [MATCH].")
+        -- Also write structured output to SanctumDB.debug.wbscan for
+        -- post-session retrieval via SavedVariables (cleaner than
+        -- screenshotting hundreds of chat lines).
+        SanctumDB.debug = SanctumDB.debug or {}
+        SanctumDB.debug.wbscan = {
+            capturedAt = time(),
+            capturedAtLocal = date("%Y-%m-%d %H:%M:%S"),
+            player = UnitName("player"),
+            buffs = {},
+        }
+        for i = 1, 40 do
+            local results = { UnitBuff("player", i) }
+            if not results[1] then break end
+            -- Try positions 10 and 11 for spellId (Retail vs legacy-Vanilla layouts)
+            local id10 = tonumber(results[10])
+            local id11 = tonumber(results[11])
+            local matchTag = ""
+            local matchNote = nil
+            if id10 and S.WORLD_BUFF_IDS and S.WORLD_BUFF_IDS[id10] then
+                matchTag = " |cff00ff00[MATCH pos10 -> " .. S.WORLD_BUFF_IDS[id10] .. "]|r"
+                matchNote = "pos10=" .. S.WORLD_BUFF_IDS[id10]
+            elseif id11 and S.WORLD_BUFF_IDS and S.WORLD_BUFF_IDS[id11] then
+                matchTag = " |cff00ff00[MATCH pos11 -> " .. S.WORLD_BUFF_IDS[id11] .. "]|r"
+                matchNote = "pos11=" .. S.WORLD_BUFF_IDS[id11]
+            end
+            print(string.format("|cffffff00buff #%d|r name=%s (total returns=%d)%s",
+                i, tostring(results[1]), #results, matchTag))
+            -- Persist per-buff structured data
+            local buffData = {
+                index = i,
+                totalReturns = #results,
+                match = matchNote,
+                positions = {},
+            }
+            for j = 1, #results do
+                local v = results[j]
+                local vstr = tostring(v)
+                if #vstr > 60 then vstr = vstr:sub(1, 57) .. "..." end
+                print(string.format("    [%d] (%s) %s", j, type(v), vstr))
+                buffData.positions[j] = { type = type(v), value = vstr }
+            end
+            table.insert(SanctumDB.debug.wbscan.buffs, buffData)
+        end
+        print("|cff9cd3ffSanctum:|r wbscan: done. Look for known world-buff names and note their `spellId` position.")
+        print("|cff9cd3ffSanctum:|r Structured output persisted to SanctumDB.debug.wbscan -- run |cffffff78/reload|r to flush to disk.")
+
     elseif msg:sub(1, 5) == "items" then
         -- /sanctum items          -> current character
         -- /sanctum items <name>   -> character whose name or key contains <name> (case-insensitive)
@@ -6338,6 +6586,7 @@ SlashCmdList["SANCTUM"] = function(msg)
         print("  |cffffff78/sanctum log [N|clear]|r -- print last N log entries; 'clear' resets")
         print("  |cffffff78/sanctum professions [name]|r -- dump professions (alias |cffffff78prof|r)")
         print("  |cffffff78/sanctum wbtest|r -- inject a fake world buff for display testing (v0.7.17)")
+        print("  |cffffff78/sanctum wbscan|r -- diagnostic dump of every buff on player with all positional returns (v1.0.1)")
         print("  |cffffff78/sanctum help|r -- show this help")
         print("|cff888888Tip: right-click a character in Bags to remove it.|r")
         print("|cff888888Tip: Escape closes the window.|r")

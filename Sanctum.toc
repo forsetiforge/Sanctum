@@ -1,7 +1,7 @@
 ## Interface: 11509
 ## Title: Sanctum
 ## Notes: Modern cross-character viewer for Classic Era. Bags, gold, professions, cooldowns, and gear upgrades across your account.
-## Version: 1.0.0
+## Version: 1.0.1
 ## Author: Eduardo Wancelotti
 ## SavedVariables: SanctumDB, SanctumItemsLog
 
